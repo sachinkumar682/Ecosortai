@@ -1,0 +1,6 @@
+{
+  "name": "EcoSort AI",
+  "description": "AI-powered waste classification, contamination detection, virtual smart bin monitoring, and eco-impact analytics.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,187 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny all reads and writes
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidBinColorAndCategory(binColor, category) {
+      return (binColor == 'Green' && category == 'Wet / Biodegradable') ||
+             (binColor == 'Blue' && category == 'Dry / Recyclable') ||
+             (binColor == 'Red' && category == 'Hazardous / E-Waste') ||
+             (binColor == 'Black' && category == 'General / Non-Recyclable');
+    }
+
+    function isValidDisposalSteps(steps) {
+      return steps is list &&
+             steps.size() <= 4 &&
+             (steps.size() == 0 || (steps[0] is string && steps[0].size() <= 220)) &&
+             (steps.size() < 2 || (steps[1] is string && steps[1].size() <= 220)) &&
+             (steps.size() < 3 || (steps[2] is string && steps[2].size() <= 220)) &&
+             (steps.size() < 4 || (steps[3] is string && steps[3].size() <= 220));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidScanLog(data) {
+      return data.keys().hasAll([
+               'ownerId',
+               'item_name',
+               'material',
+               'category',
+               'bin_color',
+               'confidence',
+               'is_contaminated',
+               'contamination_warning',
+               'disposal_steps',
+               'estimated_co2_saved_grams',
+               'was_overridden',
+               'is_demo',
+               'source',
+               'scannedAtIso',
+               'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerId',
+               'item_name',
+               'material',
+               'category',
+               'bin_color',
+               'confidence',
+               'is_contaminated',
+               'contamination_warning',
+               'disposal_steps',
+               'estimated_co2_saved_grams',
+               'was_overridden',
+               'is_demo',
+               'source',
+               'scannedAtIso',
+               'createdAt'
+             ]) &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid &&
+             data.item_name is string && data.item_name.size() >= 1 && data.item_name.size() <= 140 &&
+             data.material is string && data.material.size() >= 1 && data.material.size() <= 100 &&
+             data.category is string && data.category.size() <= 40 &&
+             data.bin_color is string && data.bin_color.size() <= 10 &&
+             isValidBinColorAndCategory(data.bin_color, data.category) &&
+             data.confidence is number && data.confidence >= 0 && data.confidence <= 100 &&
+             data.is_contaminated is bool &&
+             data.contamination_warning is string && data.contamination_warning.size() <= 500 &&
+             isValidDisposalSteps(data.disposal_steps) &&
+             data.estimated_co2_saved_grams is number && data.estimated_co2_saved_grams >= 0 && data.estimated_co2_saved_grams <= 50000 &&
+             data.was_overridden is bool &&
+             data.is_demo is bool &&
+             data.source is string && data.source.size() <= 16 && data.source in ['upload', 'camera', 'sample', 'seed'] &&
+             data.scannedAtIso is string && data.scannedAtIso.size() <= 40 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidSmartBin(data) {
+      return data.keys().hasAll([
+               'ownerId',
+               'bin_color',
+               'category',
+               'fill_level',
+               'item_count',
+               'last_emptied_at',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerId',
+               'bin_color',
+               'category',
+               'fill_level',
+               'item_count',
+               'last_emptied_at',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid &&
+             data.bin_color is string && data.bin_color.size() <= 10 &&
+             data.category is string && data.category.size() <= 40 &&
+             isValidBinColorAndCategory(data.bin_color, data.category) &&
+             data.fill_level is number && data.fill_level >= 0 && data.fill_level <= 100 &&
+             data.item_count is number && data.item_count >= 0 && data.item_count <= 100000 &&
+             data.last_emptied_at is string && data.last_emptied_at.size() <= 40 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // --- SmartBin Update Action Helpers ---
+    function isBinIncrementAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['fill_level', 'item_count', 'updatedAt']) &&
+             incoming().item_count >= existing().item_count &&
+             incoming().fill_level >= existing().fill_level;
+    }
+
+    function isBinEmptyAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['fill_level', 'item_count', 'last_emptied_at', 'updatedAt']) &&
+             incoming().fill_level == 0 &&
+             incoming().item_count == 0;
+    }
+
+    function isBinSyncAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['fill_level', 'item_count', 'updatedAt']);
+    }
+
+    // --- Collection: /scans/{scanId} ---
+    match /scans/{scanId} {
+      allow get: if isSignedIn() && isValidId(scanId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() &&
+                       isValidId(scanId) &&
+                       isValidScanLog(incoming()) &&
+                       incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(scanId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /bins/{binId} ---
+    match /bins/{binId} {
+      allow get: if isSignedIn() && isValidId(binId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() &&
+                       isValidId(binId) &&
+                       isValidSmartBin(incoming()) &&
+                       binId == (request.auth.uid + '_' + incoming().bin_color) &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+                       isValidId(binId) &&
+                       isValidSmartBin(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().bin_color == existing().bin_color &&
+                       incoming().category == existing().category &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       (isBinIncrementAction() || isBinEmptyAction() || isBinSyncAction());
+      allow delete: if isVerified() && isValidId(binId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
