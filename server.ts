@@ -160,11 +160,13 @@ const WASTE_ANALYSIS_SCHEMA = {
         properties: {
           item_name: {
             type: Type.STRING,
-            description: 'Specific descriptive name of the item (e.g., "PET Plastic Water Bottle", "Greasy Corrugated Pizza Box").',
+            description:
+              'Specific descriptive name of the item (e.g., "PET Plastic Water Bottle", "Greasy Corrugated Pizza Box").',
           },
           material: {
             type: Type.STRING,
-            description: 'Primary material type (e.g., "PET Plastic", "Organic", "Soiled Cardboard", "Lithium-ion Battery", "Aluminum").',
+            description:
+              'Primary material type (e.g., "PET Plastic", "Organic", "Soiled Cardboard", "Lithium-ion Battery", "Aluminum").',
           },
           category: {
             type: Type.STRING,
@@ -296,92 +298,90 @@ async function callGeminiWithRetry(
   throw lastError;
 }
 
-async function startServer() {
-  const app = express();
+const app = express();
 
-  app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '15mb' }));
 
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', service: 'EcoSort AI' });
-  });
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ status: 'ok', service: 'EcoSort AI' });
+});
 
-  app.post('/api/analyze', async (req: Request, res: Response) => {
-    try {
-      const { imageBase64, mimeType } = req.body as {
-        imageBase64?: unknown;
-        mimeType?: unknown;
-      };
+app.post('/api/analyze', async (req: Request, res: Response) => {
+  try {
+    const { imageBase64, mimeType } = req.body as {
+      imageBase64?: unknown;
+      mimeType?: unknown;
+    };
 
-      if (typeof imageBase64 !== 'string' || imageBase64.trim().length < 32) {
-        res.status(400).json({ error: 'Please provide a valid image to analyze.' });
-        return;
-      }
-
-      if (imageBase64.length > 14_000_000) {
-        res.status(413).json({ error: 'Image is too large. Please upload an image under 10 MB.' });
-        return;
-      }
-
-      const normalizedMime =
-        typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType.toLowerCase())
-          ? mimeType.toLowerCase() === 'image/jpg'
-            ? 'image/jpeg'
-            : mimeType.toLowerCase()
-          : 'image/jpeg';
-
-      // Strip optional data URL prefix if client sent one
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
-
-      const ai = getGenAIClient();
-      const rawJsonText = await callGeminiWithRetry(ai, cleanBase64, normalizedMime);
-
-      let parsed: { items?: RawAnalyzedItem[] };
-      try {
-        parsed = JSON.parse(rawJsonText) as { items?: RawAnalyzedItem[] };
-      } catch {
-        res.status(502).json({
-          error: 'Vision model returned an unreadable response. Please retry scanning the image.',
-        });
-        return;
-      }
-
-      const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
-      const items = rawItems.slice(0, 12).map(sanitizeAnalyzedItem);
-
-      res.json({ items });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error('[/api/analyze] Error:', message);
-
-      if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')) {
-        res.status(403).json({
-          error:
-            'Gemini API authentication failed. Please check the API key configured in Settings > Secrets.',
-        });
-        return;
-      }
-
-      if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
-        res.status(429).json({
-          error:
-            'Gemini API rate limit or quota reached. Please wait a moment and try again.',
-        });
-        return;
-      }
-
-      if (message.includes('GEMINI_API_KEY is not configured')) {
-        res.status(503).json({
-          error: 'Gemini API key is not configured in the server environment.',
-        });
-        return;
-      }
-
-      res.status(500).json({
-        error: 'Failed to analyze image with Gemini Vision. Please check the image and try again.',
-      });
+    if (typeof imageBase64 !== 'string' || imageBase64.trim().length < 32) {
+      res.status(400).json({ error: 'Please provide a valid image to analyze.' });
+      return;
     }
-  });
 
+    if (imageBase64.length > 14_000_000) {
+      res.status(413).json({ error: 'Image is too large. Please upload an image under 10 MB.' });
+      return;
+    }
+
+    const normalizedMime =
+      typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType.toLowerCase())
+        ? mimeType.toLowerCase() === 'image/jpg'
+          ? 'image/jpeg'
+          : mimeType.toLowerCase()
+        : 'image/jpeg';
+
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
+
+    const ai = getGenAIClient();
+    const rawJsonText = await callGeminiWithRetry(ai, cleanBase64, normalizedMime);
+
+    let parsed: { items?: RawAnalyzedItem[] };
+    try {
+      parsed = JSON.parse(rawJsonText) as { items?: RawAnalyzedItem[] };
+    } catch {
+      res.status(502).json({
+        error: 'Vision model returned an unreadable response. Please retry scanning the image.',
+      });
+      return;
+    }
+
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    const items = rawItems.slice(0, 12).map(sanitizeAnalyzedItem);
+
+    res.json({ items });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[/api/analyze] Error:', message);
+
+    if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')) {
+      res.status(403).json({
+        error:
+          'Gemini API authentication failed. Please check the API key configured in Settings > Secrets.',
+      });
+      return;
+    }
+
+    if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
+      res.status(429).json({
+        error: 'Gemini API rate limit or quota reached. Please wait a moment and try again.',
+      });
+      return;
+    }
+
+    if (message.includes('GEMINI_API_KEY is not configured')) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured in the server environment.',
+      });
+      return;
+    }
+
+    res.status(500).json({
+      error: 'Failed to analyze image with Gemini Vision. Please check the image and try again.',
+    });
+  }
+});
+
+async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -407,7 +407,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+// Only start the local listener when NOT running as a Vercel Serverless Function
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
+
+export default app;
